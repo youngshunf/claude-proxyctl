@@ -1,89 +1,89 @@
-# Claude Proxy Desktop (Wails) Implementation Design
+# Claude Proxy Desktop（Wails）实施设计
 
-## Goal
+## 目标
 
-Build a desktop control plane for `claude-proxyctl` that lets a user:
+构建一个 `claude-proxyctl` 的桌面控制端，让用户可以：
 
-- configure the upstream proxy
-- start and stop Claude proxying
-- monitor proxy health
-- inspect Claude-related traffic
-- verify that Claude traffic is using the configured upstream instead of system proxy or direct egress
+- 配置上游代理
+- 启动和停止 Claude 代理
+- 监控代理健康状态
+- 查看 Claude 相关流量
+- 验证 Claude 流量是否真的走了指定上游，而不是系统代理或直连
 
-The desktop app must not become the proxy engine itself. The proxy engine remains a background service. The GUI is only a control and observability surface.
+桌面端本身不应承担代理核心能力。代理核心必须继续作为后台服务存在。GUI 只负责控制和观测。
 
-## Product Direction
+## 产品方向
 
-### Recommended architecture
+### 推荐架构
 
-Use a three-part architecture:
+采用三层结构：
 
 1. `claude-proxyd`
-   A long-running Go daemon that owns config, bridge, watcher, verification, traffic metrics, and process integration.
+   一个长期运行的 Go daemon，负责配置、bridge、watcher、验证、流量指标和 Claude 集成。
 
 2. `claude-proxyctl`
-   A CLI client that talks to the daemon over localhost HTTP or Unix domain socket / named pipe transport.
+   一个 CLI 客户端，通过本地 API 与 daemon 通信。
 
 3. `claude-proxy-desktop`
-   A Wails desktop app that talks to the same daemon API as the CLI.
+   一个 Wails 桌面端，通过同一套本地 API 与 daemon 通信。
 
-This is the preferred shape because it isolates the long-running proxy engine from the desktop UI lifecycle. If the GUI crashes or closes, proxying must continue. CLI and GUI also stay consistent because both use the same control API.
+这是最合理的形态，因为它把“长期运行的代理引擎”和“桌面 UI 生命周期”解耦。即使 GUI 关闭或崩溃，代理也应继续运行。CLI 和 GUI 共用同一后端，也能避免逻辑分叉。
 
-### Non-goals for phase 1
+### Phase 1 非目标
 
-- packet capture
-- TLS interception
-- per-request body inspection
-- cloud sync
-- multi-user profile management
-- auto-discovery of paid proxy providers
+- 抓包级流量分析
+- TLS 中间人拦截
+- 请求体内容解析
+- 云同步
+- 多用户配置管理
+- 代理供应商自动发现
 
-## User Experience
+## 用户体验
 
-### Primary flows
+### 主要流程
 
-1. First-run setup
-   The user opens the desktop app, sees environment status, enters an upstream proxy URL, tests connectivity, saves config, and clicks Start.
+1. 首次配置
+   用户打开桌面端，看到环境状态，输入上游代理地址，测试连通性，保存配置，然后点击启动。
 
-2. Daily use
-   The user opens the app and sees whether proxying is active, whether Claude Desktop is attached, whether Claude Code env config is correct, and whether traffic is flowing through the intended upstream.
+2. 日常使用
+   用户打开应用后，能立刻看到代理是否运行、Claude Desktop 是否被接管、Claude Code 配置是否正确、当前流量是否确实走了指定上游。
 
-3. Incident handling
-   If Claude fails to connect or traffic falls back, the app shows a red health state, highlights the failing subsystem, and provides one-click actions for Restart, Reapply, Verify, and View Logs.
+3. 异常处理
+   如果 Claude 连接失败或者流量回退，界面需要显示红色状态，明确指出是哪个子系统失败，并提供 Restart、Reapply、Verify、View Logs 这类一键操作。
 
-### Desktop screens
+### 桌面端页面
 
-The first version should contain six screens or tabs:
+第一版建议只做 6 个页面或标签：
 
-- Overview
-- Configuration
-- Runtime
-- Traffic
-- Verification
-- Logs
+- 概览
+- 配置
+- 运行时
+- 流量
+- 验证
+- 日志
 
-## System Architecture
+## 系统架构
 
-### Runtime topology
+### 运行拓扑
 
-On macOS and Windows the runtime shape should be:
+在 macOS 和 Windows 上，运行形态应当是：
 
-1. GUI or CLI writes config to the daemon
-2. daemon persists config
-3. daemon starts local bridge
-4. daemon starts platform-specific watcher
-5. Claude Code is configured to point to local bridge
-6. Claude Desktop is launched or relaunched with local proxy flags
-7. daemon emits state, metrics, and events
-8. GUI subscribes to event stream for live updates
+1. GUI 或 CLI 把配置写入 daemon
+2. daemon 持久化配置
+3. daemon 启动本地 bridge
+4. daemon 启动平台相关 watcher
+5. Claude Code 被配置为指向本地 bridge
+6. Claude Desktop 被带着本地代理参数启动或重启
+7. daemon 持续输出状态、指标和事件
+8. GUI 订阅事件流做实时刷新
 
-### Core principle
+### 核心原则
 
-The daemon must own state transitions. The GUI must not directly modify LaunchAgents, scheduled tasks, config files, or Claude process flags. The GUI should invoke daemon commands only.
+状态切换必须由 daemon 统一管理。GUI 不应该直接改 LaunchAgent、计划任务、配置文件或 Claude 的启动参数。GUI 只发命令给 daemon。
 
-## Repository Layout
+## 仓库结构建议
 
-Recommended target layout:
+目标目录结构建议如下：
 
 ```text
 cmd/
@@ -121,43 +121,43 @@ scripts/
 dist/
 ```
 
-### Ownership by package
+### 包职责划分
 
 - `internal/app/config`
-  Load, validate, migrate, and persist config.
+  负责配置加载、校验、迁移、持久化
 
 - `internal/app/runtime`
-  Start, stop, and supervise bridge, watcher, and verification jobs.
+  负责 bridge、watcher、verify 生命周期管理
 
 - `internal/app/metrics`
-  Maintain connection stats, byte counters, error counters, and recent events.
+  负责连接统计、字节计数、错误统计、近期事件
 
 - `internal/app/api`
-  Local control API exposed to CLI and GUI.
+  负责本地控制 API，供 CLI 和 GUI 共用
 
 - `internal/app/platform`
-  Platform-specific service registration, process inspection, and autostart integration.
+  负责平台相关服务注册、进程探测、自启动集成
 
 - `internal/proxy/bridge`
-  Local listener, CONNECT handling, plain HTTP forwarding, and byte counting.
+  负责本地监听、CONNECT 处理、普通 HTTP 转发、字节计数
 
 - `internal/proxy/upstream`
-  Shared abstraction for HTTP and SOCKS5 upstream transport.
+  负责 HTTP 和 SOCKS5 上游抽象
 
 - `internal/claude/code`
-  User-level and system-level Claude Code config integration.
+  负责 Claude Code 用户级和系统级配置集成
 
 - `internal/claude/desktop`
-  Desktop process detection, launch args, watcher behavior, and attach state.
+  负责 Desktop 进程发现、启动参数、watcher 行为和 attach 状态
 
 - `web/`
-  Wails frontend.
+  负责 Wails 前端
 
-## Configuration Model
+## 配置模型
 
-### Stored config
+### 存储配置
 
-The daemon config should become a richer structure than the current JSON:
+daemon 使用的配置模型应升级为更完整的结构：
 
 ```json
 {
@@ -191,32 +191,32 @@ The daemon config should become a richer structure than the current JSON:
 }
 ```
 
-### Sensitive data
+### 敏感信息处理
 
-Phase 1 may keep credentials in config for speed, but the design should reserve a credential provider boundary. The daemon should expose an internal interface so credentials can later move to:
+Phase 1 为了速度，可以先允许凭证明文存配置，但必须预留凭证提供者接口。后续应能无缝迁移到：
 
 - macOS Keychain
 - Windows Credential Manager
 
-without changing UI or API contracts.
+而不改 UI 和 API 形态。
 
-## Daemon API
+## Daemon API 设计
 
-### Transport
+### 传输方式
 
-Use localhost HTTP plus server-sent events for phase 1.
+Phase 1 建议使用本地 HTTP + Server-Sent Events。
 
 - macOS
   `http://127.0.0.1:<control-port>`
 
 - Windows
-  Same default for simplicity unless firewall friction appears
+  同样先用本地 HTTP，除非后续遇到防火墙或权限问题
 
-SSE is enough for streaming status and logs. WebSocket is optional and can be deferred.
+SSE 足够支持状态、日志和事件实时推送。WebSocket 可以后续再加。
 
-### API surface
+### API 列表
 
-#### Read endpoints
+#### 读取类接口
 
 - `GET /v1/health`
 - `GET /v1/config`
@@ -227,7 +227,7 @@ SSE is enough for streaming status and logs. WebSocket is optional and can be de
 - `GET /v1/verify/latest`
 - `GET /v1/events`
 
-#### Mutating endpoints
+#### 写操作接口
 
 - `PUT /v1/config`
 - `POST /v1/runtime/start`
@@ -237,16 +237,16 @@ SSE is enough for streaming status and logs. WebSocket is optional and can be de
 - `POST /v1/verify/run`
 - `POST /v1/desktop/relaunch`
 
-### Response model
+### 返回格式
 
-All responses should carry:
+所有接口统一包含：
 
 - `ok`
 - `message`
 - `data`
 - `timestamp`
 
-Example:
+示例：
 
 ```json
 {
@@ -259,11 +259,11 @@ Example:
 }
 ```
 
-## Runtime State Model
+## 运行时状态模型
 
-### High-level daemon state
+### 顶层状态机
 
-The daemon should expose one top-level state machine:
+daemon 应至少暴露一个顶层状态：
 
 - `stopped`
 - `starting`
@@ -272,9 +272,9 @@ The daemon should expose one top-level state machine:
 - `stopping`
 - `error`
 
-### Subsystem states
+### 子系统状态
 
-Each subsystem needs its own state:
+每个子系统要单独暴露：
 
 - bridge
   `stopped | listening | active | error`
@@ -291,19 +291,19 @@ Each subsystem needs its own state:
 - verification
   `idle | running | pass | fail`
 
-## Traffic and Monitoring
+## 流量和监控
 
-### Phase 1 metrics
+### Phase 1 指标
 
-The daemon should track connection-level metrics instead of deep packet content.
+第一阶段不做抓包，只做连接级监控。
 
-Per connection:
+每条连接记录：
 
 - connection id
 - source subsystem
 - client address
-- upstream host and port
-- target host and port if known
+- upstream host / port
+- target host / port（如果能识别）
 - start time
 - last activity time
 - bytes in
@@ -311,7 +311,7 @@ Per connection:
 - status
 - error text
 
-Aggregate metrics:
+聚合指标：
 
 - active connections
 - total connections
@@ -321,82 +321,83 @@ Aggregate metrics:
 - reconnect count
 - verification failures
 
-### Required UI signals
+### GUI 必须回答的问题
 
-The GUI should make these questions obvious:
+界面必须让用户一眼看出：
 
-- is the daemon running
-- is the bridge listening
-- is Claude Desktop attached to our bridge
-- is Claude Code pointed at our bridge
-- is the bridge connected to the configured upstream
-- are there any signs of direct egress or system proxy fallback
+- daemon 是否运行
+- bridge 是否在监听
+- Claude Desktop 是否接入了我们的 bridge
+- Claude Code 是否被正确改到本地 bridge
+- bridge 是否连到了指定的上游代理
+- 有没有系统代理回退
+- 有没有 Claude 直连
 
-## Verification Strategy
+## 验证策略
 
-### Strict mode
+### Strict Mode
 
-Strict mode should be on by default.
+严格模式建议默认开启。
 
-In strict mode:
+开启后：
 
-- system proxy is never used as a candidate upstream
-- missing explicit upstream config is a hard failure
-- Claude Code env always points to the local bridge
-- `NO_PROXY` is cleared
-- Claude Desktop is launched with empty bypass list
-- verification failure marks runtime as `degraded` or `error`
+- 不把系统代理作为候选上游
+- 没有显式上游配置时直接报错
+- Claude Code env 必须始终指向本地 bridge
+- `NO_PROXY` 一律清空
+- Claude Desktop 必须强制 `--proxy-bypass-list=`
+- 验证失败时运行时状态标记为 `degraded` 或 `error`
 
-### Verification checks
+### 验证检查项
 
-The daemon should expose a structured verification result with these checks:
+daemon 需要输出结构化验证结果，至少包括：
 
-1. Config present
-2. Bridge listening
-3. Claude Code configured to local bridge
-4. Claude Desktop launched with local bridge flags
-5. Claude Desktop network process connected to local bridge
-6. Bridge connected to configured upstream
-7. No configured fallback to system proxy
-8. No direct Claude egress observed outside bridge path
+1. 配置是否存在
+2. bridge 是否监听
+3. Claude Code 是否已配置到本地 bridge
+4. Claude Desktop 是否带本地 bridge 参数启动
+5. Claude Desktop network process 是否连接本地 bridge
+6. bridge 是否连接到了配置的上游
+7. 是否存在系统代理回退
+8. 是否存在 Claude 直连
 
-Each check should be:
+每一项都应返回：
 
 - `pass`
 - `fail`
 - `warn`
 
-with evidence text and timestamp.
+并带上证据文本和时间戳。
 
-## Wails Frontend Design
+## Wails 前端设计
 
-### Stack
+### 技术栈
 
-Recommended:
+推荐：
 
 - Wails v2
 - React + TypeScript
-- lightweight state store
-  `zustand` is enough
-- charting only if truly needed
-  otherwise plain tables first
+- 轻量状态管理
+  `zustand` 足够
+- 图表非必须
+  第一版先用数字卡片和表格
 
-### Frontend routes
+### 前端页面
 
 - `/`
-  Overview
+  概览
 - `/config`
-  Proxy and platform settings
+  代理和平台配置
 - `/runtime`
-  Start, stop, restart, and subsystem state
+  启停、重启、重新应用
 - `/traffic`
-  Connection table and counters
+  连接表和流量统计
 - `/verify`
-  Verification result and evidence
+  验证结果与证据
 - `/logs`
-  Tailing views
+  日志查看
 
-### Frontend component model
+### 前端组件
 
 - `StatusCard`
 - `SubsystemBadge`
@@ -407,9 +408,9 @@ Recommended:
 - `LogViewer`
 - `ActionBar`
 
-### Frontend state
+### 前端状态管理
 
-Keep state normalized:
+建议统一维护：
 
 - config snapshot
 - runtime snapshot
@@ -418,136 +419,136 @@ Keep state normalized:
 - latest verification result
 - live event queue
 
-## Wails App Boundaries
+## Wails 集成边界
 
-### Preferred integration mode
+### 推荐集成方式
 
-The Wails desktop app should not embed the daemon runtime directly in the UI process.
+Wails 桌面端不应该把 daemon 运行时直接嵌进 UI 进程。
 
-Preferred startup model:
+推荐启动模型：
 
-1. GUI starts
-2. GUI checks for local daemon
-3. if missing, GUI starts daemon as child or background process
-4. GUI uses API client only
+1. GUI 启动
+2. GUI 检查本地 daemon 是否存在
+3. 如果不存在，GUI 自动拉起 daemon
+4. GUI 只作为 API 客户端工作
 
-This preserves the clean separation between control plane and runtime engine.
+这样最符合“UI 是控制层，daemon 是运行层”的目标。
 
-### Alternative
+### 替代方案
 
-Wails could embed the daemon packages in-process and only split the bridge and watcher into goroutines. That is faster to build but weaker operationally. It also increases coupling and makes CLI reuse harder.
+也可以把 daemon 逻辑直接嵌到 Wails 进程里，再用 goroutine 管 bridge 和 watcher。这样开发更快，但长期稳定性差，CLI 复用也更差。
 
-Recommendation:
-keep daemon as a separate process.
+结论：
+推荐坚持独立 daemon。
 
-## Platform Design
+## 平台设计
 
 ### macOS
 
-- autostart:
-  LaunchAgents for daemon or its bridge and watcher subprocesses
-- desktop attach:
+- 自启动：
+  LaunchAgents
+- Desktop 接管：
   `open -na /Applications/Claude.app --args ...`
-- process inspection:
-  `ps`, `lsof`, `netstat`, `launchctl`
+- 进程探测：
+  `ps`、`lsof`、`netstat`、`launchctl`
 
 ### Windows
 
-- autostart:
-  Scheduled Tasks first, Windows Service later if needed
-- desktop attach:
-  start executable directly with args
-- process inspection:
-  PowerShell, CIM, `tasklist`, `netstat -ano`
+- 自启动：
+  先用 Scheduled Tasks，后续如果需要再演进成 Windows Service
+- Desktop 接管：
+  直接启动可执行文件并传参
+- 进程探测：
+  PowerShell、CIM、`tasklist`、`netstat -ano`
 
-## Security and Safety
+## 安全和稳定性
 
-### Required safeguards
+### 必须具备的保护
 
-- bind control API to localhost only
-- require explicit user action before overwriting config
-- redact credentials in all logs and UI
-- never display raw proxy passwords after save
-- rotate log files
-- cap retained connection history
+- 本地控制 API 只监听 localhost
+- 覆盖配置前必须是显式用户操作
+- 所有日志和 UI 中必须脱敏密码
+- 保存后不要再明文展示代理密码
+- 日志做轮转
+- 限制连接历史数量
 
-### Error handling
+### 错误处理
 
-Every mutating action should return:
+每个写操作都要返回：
 
-- user-facing message
-- machine-readable status
+- 用户可读消息
+- 机器可读状态
 - remediation hint
 
-Example:
+典型错误：
 
-- cannot start bridge because port is occupied
-- desktop path missing
-- upstream authentication failed
-- watcher cannot relaunch Claude Desktop
+- bridge 端口被占用
+- desktop 路径不存在
+- 上游认证失败
+- watcher 无法重启 Claude Desktop
 
-## Implementation Phases
+## 分阶段实施
 
-### Phase 1: Core refactor
+### Phase 1：后端重构
 
-Deliverables:
+交付物：
 
-- split current Go CLI into reusable internal packages
-- add `claude-proxyd`
-- CLI becomes daemon client
-- state, metrics, and event model introduced
+- 从当前 Go CLI 中抽出可复用 internal 包
+- 引入 `claude-proxyd`
+- CLI 改成 daemon client
+- 引入状态、指标和事件模型
 
-Success criteria:
+成功标准：
 
-- CLI can start and stop daemon
-- bridge and watcher still work
-- status output comes from daemon API instead of direct local orchestration
+- CLI 能启动和停止 daemon
+- bridge / watcher 行为保持可用
+- `status` 输出改为来自 daemon API，而不是 CLI 本地直接拼装
 
-### Phase 2: Desktop MVP
+### Phase 2：桌面端 MVP
 
-Deliverables:
+交付物：
 
-- Wails app skeleton
-- Overview, Configuration, Runtime, Logs screens
-- local API client
-- start, stop, reapply, verify actions
+- Wails app 骨架
+- 概览、配置、运行时、日志页面
+- 本地 API 客户端
+- start / stop / reapply / verify 操作
 
-Success criteria:
+成功标准：
 
-- user can configure upstream in GUI
-- user can start and stop runtime in GUI
-- user can see subsystem health and logs
+- 用户能在 GUI 中填写和保存上游代理
+- 用户能在 GUI 中启动和停止代理
+- 用户能看到子系统健康状态和日志
 
-### Phase 3: Traffic and Verification
+### Phase 3：流量和验证
 
-Deliverables:
+交付物：
 
-- connection model
-- byte counters
-- verification checklist
-- degraded state display
+- 连接模型
+- 字节统计
+- 验证检查表
+- degraded 状态展示
 
-Success criteria:
+成功标准：
 
-- GUI clearly shows whether Claude is using the configured upstream
-- verification failures are obvious and actionable
+- GUI 可以明确显示 Claude 是否真的走了指定上游
+- 验证失败时有明确可执行的提示
 
-### Phase 4: Windows hardening
+### Phase 4：Windows 加固
 
-Deliverables:
+交付物：
 
-- stable watcher start and stop on Windows
-- scheduled task integration
-- path discovery improvements
-- Windows validation checklist
+- Windows watcher 启停稳定
+- 计划任务集成完善
+- 路径发现更稳
+- Windows 验证清单
 
-Success criteria:
+成功标准：
 
-- install, start, verify works on real Windows machine
+- 在真实 Windows 机器上可以 install / start / verify
 
-## Recommended First File Moves
+## 第一批建议创建的文件
 
-The first implementation step should create these new files:
+第一阶段建议优先创建：
 
 ```text
 cmd/claude-proxyd/main.go
@@ -564,33 +565,34 @@ web/src/App.tsx
 wails.json
 ```
 
-## Open Decisions
+## 仍需锁定的决策
 
-These are the remaining decisions worth resolving before coding:
+这些点最好在正式编码前固定：
 
-- daemon transport:
-  localhost HTTP only vs HTTP + SSE
-  recommendation: HTTP + SSE
+- daemon transport
+  localhost HTTP only 还是 HTTP + SSE
+  推荐：HTTP + SSE
 
-- frontend stack:
-  React vs Svelte inside Wails
-  recommendation: React because state-heavy control panel patterns are already familiar and component tooling is broader
+- frontend stack
+  Wails 内部用 React 还是 Svelte
+  推荐：React
 
-- credential storage:
-  config file first vs OS secret store now
-  recommendation: config file first with an interface boundary for later migration
+- credential storage
+  第一版先明文配置还是直接上系统凭证存储
+  推荐：先明文配置，但接口边界先抽出来
 
-- process model:
-  GUI launches daemon vs user launches daemon manually
-  recommendation: GUI auto-starts daemon when missing
+- process model
+  GUI 自动拉起 daemon 还是手动独立启动
+  推荐：GUI 自动拉起 daemon
 
-## Recommendation
+## 最终建议
 
-Implement the desktop app as a Wails control panel over a separate Go daemon. Do not let the Wails process own the proxy engine directly. Start with daemon extraction and API stabilization before touching frontend polish.
+把桌面端做成 Wails 控制面板，把代理能力继续放在独立 Go daemon 中。不要让 Wails 进程直接承载长期运行的代理引擎。
 
-That order gives the cleanest path to:
+实现顺序建议：
 
-- consistent CLI and GUI behavior
-- durable proxying when UI closes
-- stronger verification semantics
-- easier Windows support
+1. 先抽出 daemon 和本地 API
+2. 再做 Wails GUI
+3. 最后补流量图表和更细的验证视图
+
+这个顺序最稳，也最符合后续 CLI / GUI 共存、后台稳定运行、跨平台扩展的要求。
