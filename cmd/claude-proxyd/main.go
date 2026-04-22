@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/youngshunf/claude-proxyctl/internal/core"
 	"io"
 	"net/http"
 	"os"
@@ -33,6 +34,7 @@ type applyRequest struct {
 
 type daemon struct {
 	ctlPath string
+	app     *core.App
 }
 
 func main() {
@@ -46,7 +48,11 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	d := &daemon{ctlPath: ctlPath}
+	app, err := core.NewApp()
+	if err != nil {
+		fatal(err)
+	}
+	d := &daemon{ctlPath: ctlPath, app: app}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/health", d.handleHealth)
@@ -105,6 +111,7 @@ func (d *daemon) handleHealth(w http.ResponseWriter, r *http.Request) {
 		Timestamp: nowUTC(),
 		Data: map[string]string{
 			"ctl_path": d.ctlPath,
+			"config_path": d.app.ConfigPath,
 		},
 	})
 }
@@ -114,14 +121,9 @@ func (d *daemon) handleDetect(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, response{OK: false, Message: "method not allowed", Timestamp: nowUTC()})
 		return
 	}
-	stdout, stderr, err := d.runCtl("detect")
+	payload, err := d.app.BuildDetectInfo()
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, response{OK: false, Message: strings.TrimSpace(stderr), Timestamp: nowUTC()})
-		return
-	}
-	var payload interface{}
-	if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
-		writeJSON(w, http.StatusOK, response{OK: true, Message: "detect complete", Timestamp: nowUTC(), Data: map[string]string{"raw": stdout}})
+		writeJSON(w, http.StatusBadGateway, response{OK: false, Message: err.Error(), Timestamp: nowUTC()})
 		return
 	}
 	writeJSON(w, http.StatusOK, response{OK: true, Message: "detect complete", Timestamp: nowUTC(), Data: payload})
@@ -132,18 +134,12 @@ func (d *daemon) handleConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, response{OK: false, Message: "method not allowed", Timestamp: nowUTC()})
 		return
 	}
-	configPath := filepath.Join(userHome(), ".claude", "proxy-config.json")
-	data, err := os.ReadFile(configPath)
+	cfg, err := d.app.LoadConfig()
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, response{OK: false, Message: "config not found", Timestamp: nowUTC()})
 		return
 	}
-	var payload interface{}
-	if err := json.Unmarshal(data, &payload); err != nil {
-		writeJSON(w, http.StatusOK, response{OK: true, Message: "config loaded", Timestamp: nowUTC(), Data: map[string]string{"raw": string(data)}})
-		return
-	}
-	writeJSON(w, http.StatusOK, response{OK: true, Message: "config loaded", Timestamp: nowUTC(), Data: payload})
+	writeJSON(w, http.StatusOK, response{OK: true, Message: "config loaded", Timestamp: nowUTC(), Data: cfg})
 }
 
 func (d *daemon) handleRuntime(w http.ResponseWriter, r *http.Request) {

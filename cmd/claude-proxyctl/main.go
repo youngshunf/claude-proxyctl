@@ -526,10 +526,7 @@ func (a *App) detectUpstreamProxy(cli string) (string, error) {
 	if value := readConfigProxy(a.configPath); value != "" {
 		return value, nil
 	}
-	if value := a.detectProxyFromSystem(); value != "" {
-		return value, nil
-	}
-	return "", errors.New("could not detect upstream proxy; pass one explicitly with --proxy")
+	return "", errors.New("no explicit upstream proxy configured; pass --proxy or write ~/.claude/proxy-config.json")
 }
 
 func (a *App) detectProxyEnvVars() map[string]string {
