@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/youngshunf/claude-proxyctl/internal/core"
+	"github.com/youngshunf/claude-proxyctl/internal/daemonruntime"
 	"io"
 	"net/http"
 	"os"
@@ -147,9 +148,9 @@ func (d *daemon) handleRuntime(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, response{OK: false, Message: "method not allowed", Timestamp: nowUTC()})
 		return
 	}
-	status, stderr, err := d.runCtl("status")
+	status, err := daemonruntime.Status(d.app, false)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, response{OK: false, Message: strings.TrimSpace(stderr), Timestamp: nowUTC()})
+		writeJSON(w, http.StatusBadGateway, response{OK: false, Message: err.Error(), Timestamp: nowUTC()})
 		return
 	}
 	writeJSON(w, http.StatusOK, response{
@@ -167,9 +168,9 @@ func (d *daemon) handleVerifyLatest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, response{OK: false, Message: "method not allowed", Timestamp: nowUTC()})
 		return
 	}
-	verify, stderr, err := d.runCtl("verify")
+	verify, err := daemonruntime.Status(d.app, true)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, response{OK: false, Message: strings.TrimSpace(stderr), Timestamp: nowUTC()})
+		writeJSON(w, http.StatusBadGateway, response{OK: false, Message: err.Error(), Timestamp: nowUTC()})
 		return
 	}
 	writeJSON(w, http.StatusOK, response{
@@ -187,7 +188,11 @@ func (d *daemon) handleStart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, response{OK: false, Message: "method not allowed", Timestamp: nowUTC()})
 		return
 	}
-	d.handleRunWithArgs(w, "runtime started", []string{"apply"})
+	if err := daemonruntime.Apply(d.app, daemonruntime.ApplyOptions{}, nil, os.Stderr); err != nil {
+		writeJSON(w, http.StatusBadGateway, response{OK: false, Message: err.Error(), Timestamp: nowUTC()})
+		return
+	}
+	writeJSON(w, http.StatusOK, response{OK: true, Message: "runtime started", Timestamp: nowUTC()})
 }
 
 func (d *daemon) handleStop(w http.ResponseWriter, r *http.Request) {
@@ -195,7 +200,11 @@ func (d *daemon) handleStop(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, response{OK: false, Message: "method not allowed", Timestamp: nowUTC()})
 		return
 	}
-	d.handleRunWithArgs(w, "runtime stopped", []string{"stop"})
+	if err := daemonruntime.Stop(d.app, daemonruntime.StopOptions{}, nil); err != nil {
+		writeJSON(w, http.StatusBadGateway, response{OK: false, Message: err.Error(), Timestamp: nowUTC()})
+		return
+	}
+	writeJSON(w, http.StatusOK, response{OK: true, Message: "runtime stopped", Timestamp: nowUTC()})
 }
 
 func (d *daemon) handleRestart(w http.ResponseWriter, r *http.Request) {
@@ -203,7 +212,11 @@ func (d *daemon) handleRestart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, response{OK: false, Message: "method not allowed", Timestamp: nowUTC()})
 		return
 	}
-	d.handleRunWithArgs(w, "runtime restarted", []string{"apply"})
+	if err := daemonruntime.Apply(d.app, daemonruntime.ApplyOptions{}, nil, os.Stderr); err != nil {
+		writeJSON(w, http.StatusBadGateway, response{OK: false, Message: err.Error(), Timestamp: nowUTC()})
+		return
+	}
+	writeJSON(w, http.StatusOK, response{OK: true, Message: "runtime restarted", Timestamp: nowUTC()})
 }
 
 func (d *daemon) handleReapply(w http.ResponseWriter, r *http.Request) {
@@ -211,7 +224,11 @@ func (d *daemon) handleReapply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, response{OK: false, Message: "method not allowed", Timestamp: nowUTC()})
 		return
 	}
-	d.handleRunWithArgs(w, "runtime reapplied", []string{"apply"})
+	if err := daemonruntime.Apply(d.app, daemonruntime.ApplyOptions{}, nil, os.Stderr); err != nil {
+		writeJSON(w, http.StatusBadGateway, response{OK: false, Message: err.Error(), Timestamp: nowUTC()})
+		return
+	}
+	writeJSON(w, http.StatusOK, response{OK: true, Message: "runtime reapplied", Timestamp: nowUTC()})
 }
 
 func (d *daemon) handleApply(w http.ResponseWriter, r *http.Request) {
@@ -224,23 +241,18 @@ func (d *daemon) handleApply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, response{OK: false, Message: err.Error(), Timestamp: nowUTC()})
 		return
 	}
-	args := []string{"apply"}
-	if req.Proxy != "" {
-		args = append(args, "--proxy", req.Proxy)
+	err := daemonruntime.Apply(d.app, daemonruntime.ApplyOptions{
+		Proxy:      req.Proxy,
+		BridgeHost: req.BridgeHost,
+		BridgePort: req.BridgePort,
+		DesktopApp: req.DesktopApp,
+		NoRestart:  req.NoRestart,
+	}, nil, os.Stderr)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, response{OK: false, Message: err.Error(), Timestamp: nowUTC()})
+		return
 	}
-	if req.BridgeHost != "" {
-		args = append(args, "--bridge-host", req.BridgeHost)
-	}
-	if req.BridgePort > 0 {
-		args = append(args, "--bridge-port", fmt.Sprintf("%d", req.BridgePort))
-	}
-	if req.DesktopApp != "" {
-		args = append(args, "--desktop-app", req.DesktopApp)
-	}
-	if req.NoRestart {
-		args = append(args, "--no-restart")
-	}
-	d.handleRunWithArgs(w, "config applied", args)
+	writeJSON(w, http.StatusOK, response{OK: true, Message: "config applied", Timestamp: nowUTC()})
 }
 
 func (d *daemon) handleRunWithArgs(w http.ResponseWriter, message string, args []string) {

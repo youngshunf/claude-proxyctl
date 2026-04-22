@@ -21,6 +21,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/youngshunf/claude-proxyctl/internal/core"
+	"github.com/youngshunf/claude-proxyctl/internal/daemonruntime"
 )
 
 const (
@@ -211,149 +214,29 @@ func (a *App) runApply(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-
-	resolvedProxy, err := a.detectUpstreamProxy(proxy)
+	coreApp, err := core.NewApp()
 	if err != nil {
 		return err
 	}
-	upstream, err := parseUpstream(resolvedProxy, bridgeHost, bridgePort)
-	if err != nil {
-		return err
-	}
-
-	cfg := Config{
-		ManagedBy:         "claude-proxyctl-go",
-		UpdatedAt:         time.Now().UTC().Format(time.RFC3339),
-		UpstreamProxy:     upstream.Raw,
-		UpstreamScheme:    upstream.Scheme,
-		DesktopBridgeHost: bridgeHost,
-		DesktopBridgePort: bridgePort,
-		DesktopAppPath:    a.detectDesktopApp(desktopApp),
-	}
-
-	if err := ensureDir(filepath.Dir(a.configPath)); err != nil {
-		return err
-	}
-	if err := ensureDir(a.logDir); err != nil {
-		return err
-	}
-
-	if err := writeJSONFile(a.configPath, cfg, 0o600); err != nil {
-		return err
-	}
-
-	if err := a.mergeEnvJSON(a.userSettings, upstream.BridgeURL); err != nil {
-		return err
-	}
-	if err := a.mergeEnvJSON(a.userManaged, upstream.BridgeURL); err != nil {
-		return err
-	}
-	if dirWritable(filepath.Dir(a.systemManaged)) {
-		if err := a.mergeEnvJSON(a.systemManaged, upstream.BridgeURL); err != nil {
-			return err
-		}
-	} else {
-		fmt.Fprintf(os.Stderr, "warning: cannot write %s without elevated privileges\n", a.systemManaged)
-	}
-
-	if err := a.installCompatWrappers(); err != nil {
-		return err
-	}
-	if err := a.installPlatformServices(); err != nil {
-		return err
-	}
-
-	if !noRestart && cfg.DesktopAppPath != "" {
-		if err := a.stopExistingClaude(cfg.DesktopAppPath); err != nil {
-			return err
-		}
-		time.Sleep(2 * time.Second)
-		if err := a.launchClaude(cfg.DesktopAppPath, upstream.BridgeURL); err != nil {
-			return err
-		}
-	}
-
-	fmt.Printf("applied Claude proxy via local bridge %s\n", upstream.BridgeURL)
-	fmt.Printf("upstream proxy: %s\n", upstream.Redacted)
-	return nil
+	return daemonruntime.Apply(coreApp, daemonruntime.ApplyOptions{
+		Proxy:      proxy,
+		BridgeHost: bridgeHost,
+		BridgePort: bridgePort,
+		DesktopApp: desktopApp,
+		NoRestart:  noRestart,
+	}, os.Stdout, os.Stderr)
 }
 
 func (a *App) runStatus(withProbe bool) error {
-	cfg, err := a.loadConfig()
+	coreApp, err := core.NewApp()
 	if err != nil {
 		return err
 	}
-	upstream, err := parseUpstream(cfg.UpstreamProxy, cfg.DesktopBridgeHost, cfg.DesktopBridgePort)
+	output, err := daemonruntime.Status(coreApp, withProbe)
 	if err != nil {
 		return err
 	}
-	fmt.Println("[Config]")
-	fmt.Printf("proxy-config.json          %s\n", a.configPath)
-	fmt.Printf("managed_by                %s\n", cfg.ManagedBy)
-	fmt.Printf("upstream_proxy            %s\n", upstream.Redacted)
-	fmt.Printf("effective_local_proxy     %s\n", upstream.BridgeURL)
-	fmt.Printf("desktop_app_path          %s\n", valueOrMissing(cfg.DesktopAppPath))
-
-	fmt.Println("\n[Environment]")
-	fmt.Printf("platform                  %s\n", runtime.GOOS)
-	fmt.Printf("architecture              %s\n", runtime.GOARCH)
-	fmt.Printf("claude_code_bin           %s\n", valueOrMissing(findCommand("claude")))
-	fmt.Printf("desktop_installed         %s\n", yesNo(cfg.DesktopAppPath != ""))
-
-	fmt.Println("\n[Claude Code]")
-	a.printSettingsStatus("user settings", a.userSettings)
-	a.printSettingsStatus("user managed", a.userManaged)
-	a.printSettingsStatus("system managed", a.systemManaged)
-
-	fmt.Println("\n[Services]")
-	for name, loaded := range a.serviceStatus() {
-		fmt.Printf("%-24s %s\n", name, loaded)
-	}
-
-	fmt.Println("\n[Processes]")
-	processLines, _ := a.collectRelevantProcesses(cfg.DesktopAppPath)
-	if len(processLines) == 0 {
-		fmt.Println("<none>")
-	} else {
-		for _, line := range processLines {
-			fmt.Println(line)
-		}
-	}
-
-	fmt.Println("\n[Sockets]")
-	socketLines, _ := a.collectSockets(cfg)
-	if len(socketLines) == 0 {
-		fmt.Println("<none>")
-	} else {
-		for _, line := range socketLines {
-			fmt.Println(line)
-		}
-	}
-
-	fmt.Println("\n[Recent Logs]")
-	for _, path := range []string{
-		filepath.Join(a.logDir, "bridge-service.err.log"),
-		filepath.Join(a.logDir, "watcher-service.err.log"),
-		filepath.Join(a.logDir, "claude.ai-web.log"),
-	} {
-		if fileExists(path) {
-			fmt.Printf("-- %s --\n", filepath.Base(path))
-			for _, line := range tailFile(path, 20) {
-				fmt.Println(line)
-			}
-		}
-	}
-
-	if withProbe {
-		fmt.Println("\n[Bridge Probe]")
-		status, probeErr := probeHTTP(upstream.BridgeURL, "https://claude.ai")
-		if probeErr != nil {
-			fmt.Println(probeErr.Error())
-		}
-		if status != "" {
-			fmt.Println(status)
-		}
-	}
+	fmt.Println(output)
 	return nil
 }
 
@@ -364,104 +247,27 @@ func (a *App) runStop(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	cfg, _ := a.loadConfig()
-	_ = a.removePlatformServices()
-	for _, path := range []string{a.userSettings, a.userManaged} {
-		if err := clearEnvKeys(path); err != nil {
-			return err
-		}
+	coreApp, err := core.NewApp()
+	if err != nil {
+		return err
 	}
-	if dirWritable(filepath.Dir(a.systemManaged)) {
-		_ = clearEnvKeys(a.systemManaged)
-	}
-	if !noRestart && cfg.DesktopAppPath != "" {
-		if err := a.stopExistingClaude(cfg.DesktopAppPath); err != nil {
-			return err
-		}
-		time.Sleep(2 * time.Second)
-		if err := a.launchClaude(cfg.DesktopAppPath, ""); err != nil {
-			return err
-		}
-	}
-	fmt.Println("disabled Claude proxy services and cleared user-level proxy env")
-	return nil
+	return daemonruntime.Stop(coreApp, daemonruntime.StopOptions{NoRestart: noRestart}, os.Stdout)
 }
 
 func (a *App) runBridgeService() error {
-	cfg, err := a.loadConfig()
+	coreApp, err := core.NewApp()
 	if err != nil {
 		return err
 	}
-	upstream, err := parseUpstream(cfg.UpstreamProxy, cfg.DesktopBridgeHost, cfg.DesktopBridgePort)
-	if err != nil {
-		return err
-	}
-	logLine(filepath.Join(a.logDir, "bridge-service.err.log"),
-		fmt.Sprintf("%s INFO bridge listening on %s:%d -> %s://%s:%d", time.Now().UTC().Format(time.RFC3339), upstream.BridgeHost, upstream.BridgePort, upstream.Scheme, upstream.Host, upstream.Port))
-	ln, err := net.Listen("tcp", net.JoinHostPort(upstream.BridgeHost, strconv.Itoa(upstream.BridgePort)))
-	if err != nil {
-		return err
-	}
-	for {
-		conn, err := ln.Accept()
-		if err != nil {
-			continue
-		}
-		go handleProxyConn(conn, upstream, filepath.Join(a.logDir, "bridge-service.err.log"))
-	}
+	return daemonruntime.RunBridgeService(coreApp)
 }
 
 func (a *App) runWatcherService() error {
-	for {
-		cfg, err := a.loadConfig()
-		if err != nil {
-			time.Sleep(3 * time.Second)
-			continue
-		}
-		if cfg.DesktopAppPath == "" {
-			time.Sleep(3 * time.Second)
-			continue
-		}
-		proxyURL := fmt.Sprintf("http://%s:%d", cfg.DesktopBridgeHost, cfg.DesktopBridgePort)
-		proxyFlag := "--proxy-server=" + proxyURL
-		bypassFlag := "--proxy-bypass-list="
-		processes, err := a.listDesktopProcesses(cfg.DesktopAppPath)
-		if err != nil {
-			time.Sleep(3 * time.Second)
-			continue
-		}
-		if len(processes) == 0 {
-			logLine(filepath.Join(a.logDir, "watcher-service.err.log"), fmt.Sprintf("%s INFO launching Claude with proxy flags", time.Now().UTC().Format(time.RFC3339)))
-			_ = a.launchClaude(cfg.DesktopAppPath, proxyURL)
-			time.Sleep(5 * time.Second)
-			continue
-		}
-		var proxied []processInfo
-		var unproxied []processInfo
-		for _, p := range processes {
-			if strings.Contains(p.Command, proxyFlag) && strings.Contains(p.Command, bypassFlag) {
-				proxied = append(proxied, p)
-			} else {
-				unproxied = append(unproxied, p)
-			}
-		}
-		if len(proxied) > 1 {
-			for _, p := range proxied[:len(proxied)-1] {
-				_ = killPID(p.PID)
-			}
-			time.Sleep(2 * time.Second)
-			continue
-		}
-		if len(unproxied) > 0 {
-			logLine(filepath.Join(a.logDir, "watcher-service.err.log"), fmt.Sprintf("%s INFO relaunching Claude with proxy flags", time.Now().UTC().Format(time.RFC3339)))
-			for _, p := range unproxied {
-				_ = killPID(p.PID)
-			}
-			time.Sleep(2 * time.Second)
-			_ = a.launchClaude(cfg.DesktopAppPath, proxyURL)
-		}
-		time.Sleep(3 * time.Second)
+	coreApp, err := core.NewApp()
+	if err != nil {
+		return err
 	}
+	return daemonruntime.RunWatcherService(coreApp)
 }
 
 func (a *App) loadConfig() (Config, error) {
