@@ -1,44 +1,94 @@
 # claude-proxyctl
 
-Portable macOS installer and CLI for forcing both Claude Code and Claude Desktop through one managed outbound proxy.
+`claude-proxyctl` 是一个面向 macOS 的 Claude 代理安装器和 CLI，用来把 `Claude Code` 和 `Claude Desktop` 的流量统一收敛到同一个代理出口。
 
-## What it does
+英文文档见 [README.en.md](./README.en.md)。
 
-- Detects the local environment
-- Ensures a Python runtime exists, auto-installing one with Homebrew when needed
-- Installs a user-level CLI command: `claude-proxyctl`
-- Configures Claude Code to use a local loopback bridge
-- Configures Claude Desktop through LaunchAgents without patching `Claude.app`
-- Verifies real traffic flow with process and socket inspection
+## 功能
 
-## One-line install
+- 检测本机环境
+- 自动检查 Python 运行时
+- 如果没有 Python，自动安装 Homebrew，再自动安装 Python
+- 安装用户级 CLI：`claude-proxyctl`
+- 配置 Claude Code 使用本地 loopback bridge
+- 配置 Claude Desktop 使用 LaunchAgent + 本地 bridge，不修改 `Claude.app`
+- 检查进程、LaunchAgent、socket 和流量链路
+- 支持 `http://`、`socks5://`、`socks5h://` 上游代理
+
+## 一键安装
+
+只安装 CLI：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/youngshunf/claude-proxyctl/main/install.sh | sh
 ```
 
-Install and immediately apply a proxy:
+安装并立即应用 HTTP 代理：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/youngshunf/claude-proxyctl/main/install.sh | sh -s -- --proxy http://user:pass@host:port
 ```
 
-SOCKS5 is also supported:
+安装并立即应用 SOCKS5 代理：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/youngshunf/claude-proxyctl/main/install.sh | sh -s -- --proxy socks5://user:pass@host:port
 ```
 
-## Installed paths
+## 安装后文件位置
 
-- CLI: `~/.local/bin/claude-proxyctl`
-- Runtime: `~/.local/share/claude-proxyctl/claude-proxyctl.py`
-- Config: `~/.claude/proxy-config.json`
+- CLI：`~/.local/bin/claude-proxyctl`
+- 运行时脚本：`~/.local/share/claude-proxyctl/claude-proxyctl.py`
+- 代理配置：`~/.claude/proxy-config.json`
 
-## Commands
+## 配置文件
+
+默认配置文件路径：
+
+```bash
+~/.claude/proxy-config.json
+```
+
+HTTP 代理示例：
+
+```json
+{
+  "upstream_proxy": "http://user:pass@host:port",
+  "desktop_bridge_host": "127.0.0.1",
+  "desktop_bridge_port": 46321,
+  "desktop_app_path": "/Applications/Claude.app"
+}
+```
+
+SOCKS5 代理示例：
+
+```json
+{
+  "upstream_proxy": "socks5://user:pass@host:port",
+  "desktop_bridge_host": "127.0.0.1",
+  "desktop_bridge_port": 46321,
+  "desktop_app_path": "/Applications/Claude.app"
+}
+```
+
+如果你已经写好了配置文件，可以直接执行：
+
+```bash
+claude-proxyctl apply
+```
+
+如果想显式覆盖配置文件里的代理：
+
+```bash
+claude-proxyctl apply --proxy http://user:pass@host:port
+claude-proxyctl apply --proxy socks5://user:pass@host:port
+```
+
+## 常用命令
 
 ```bash
 claude-proxyctl detect
+claude-proxyctl apply
 claude-proxyctl apply --proxy http://user:pass@host:port
 claude-proxyctl apply --proxy socks5://user:pass@host:port
 claude-proxyctl status
@@ -46,8 +96,18 @@ claude-proxyctl verify
 claude-proxyctl stop
 ```
 
-## Notes
+## 兼容脚本
 
-- Current support target is macOS.
-- System-level Claude Code managed settings under `/Library/Application Support/ClaudeCode/managed-settings.json` still require elevated write access. User-level settings are always configured.
-- The CLI installs compatibility wrappers at `~/.claude/set-claude-proxy.sh` and `~/.claude/show-claude-proxy.sh`.
+安装后会自动生成两个兼容脚本：
+
+- `~/.claude/set-claude-proxy.sh`
+- `~/.claude/show-claude-proxy.sh`
+
+它们最终都会转发到 `claude-proxyctl`。
+
+## 说明
+
+- 当前支持目标是 macOS。
+- Claude Desktop 不会被直接 patch；代理是通过本地 bridge + LaunchAgent watcher 实现的。
+- Claude Code 的系统级配置文件 `/Library/Application Support/ClaudeCode/managed-settings.json` 仍然需要提权写入；即使没有这层权限，用户级配置也会照常生效。
+- 如果你的系统完全没有 Python，安装脚本会尝试自动安装 Homebrew 和 Python。
