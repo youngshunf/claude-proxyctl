@@ -1,0 +1,62 @@
+#!/bin/sh
+set -eu
+
+INSTALL_ROOT="${HOME}/.local/share/claude-proxyctl"
+PY_SCRIPT="${INSTALL_ROOT}/claude-proxyctl.py"
+
+log() {
+  printf '%s\n' "$*" >&2
+}
+
+pick_python() {
+  if [ -x /usr/bin/python3 ]; then
+    printf '/usr/bin/python3'
+    return 0
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    command -v python3
+    return 0
+  fi
+  if command -v python >/dev/null 2>&1; then
+    command -v python
+    return 0
+  fi
+  return 1
+}
+
+ensure_brew() {
+  if command -v brew >/dev/null 2>&1; then
+    return 0
+  fi
+  log "Homebrew not found. Installing Homebrew..."
+  NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+  if [ -x /opt/homebrew/bin/brew ]; then
+    eval "$(/opt/homebrew/bin/brew shellenv)"
+  elif [ -x /usr/local/bin/brew ]; then
+    eval "$(/usr/local/bin/brew shellenv)"
+  fi
+}
+
+ensure_python() {
+  if PYTHON_BIN="$(pick_python)"; then
+    printf '%s' "$PYTHON_BIN"
+    return 0
+  fi
+  ensure_brew
+  log "Python runtime not found. Installing Python with Homebrew..."
+  brew install python
+  if PYTHON_BIN="$(pick_python)"; then
+    printf '%s' "$PYTHON_BIN"
+    return 0
+  fi
+  log "Python installation failed."
+  exit 1
+}
+
+if [ ! -f "$PY_SCRIPT" ]; then
+  log "missing ${PY_SCRIPT}; re-run install.sh"
+  exit 1
+fi
+
+PYTHON_BIN="$(ensure_python)"
+exec "$PYTHON_BIN" "$PY_SCRIPT" "$@"
