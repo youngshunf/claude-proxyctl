@@ -4,108 +4,100 @@ set -eu
 REPO_OWNER="${REPO_OWNER:-youngshunf}"
 REPO_NAME="${REPO_NAME:-claude-proxyctl}"
 REPO_REF="${REPO_REF:-main}"
-RAW_BASE="${RAW_BASE:-https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_REF}}"
+RAW_BASE="${RAW_BASE:-}"
 
-INSTALL_ROOT="${HOME}/.local/share/claude-proxyctl"
-BIN_DIR="${HOME}/.local/bin"
-CLI_PATH="${BIN_DIR}/claude-proxyctl"
-PY_PATH="${INSTALL_ROOT}/claude-proxyctl.py"
-CLAUDE_DIR="${HOME}/.claude"
+raw_base() {
+  if [ -n "${RAW_BASE}" ]; then
+    printf '%s' "$RAW_BASE"
+    return 0
+  fi
+  printf 'https://raw.githubusercontent.com/%s/%s/%s' "$REPO_OWNER" "$REPO_NAME" "$REPO_REF"
+}
 
 log() {
   printf '%s\n' "$*"
 }
 
-pick_python() {
-  if [ -x /usr/bin/python3 ]; then
-    printf '/usr/bin/python3'
-    return 0
-  fi
-  if command -v python3 >/dev/null 2>&1; then
-    command -v python3
-    return 0
-  fi
-  if command -v python >/dev/null 2>&1; then
-    command -v python
-    return 0
-  fi
-  return 1
-}
+platform_arch() {
+  uname_s="$(uname -s)"
+  uname_m="$(uname -m)"
+  case "$uname_s" in
+    Darwin) os="darwin" ;;
+    MINGW*|MSYS*|CYGWIN*)
+      os="windows"
+      ;;
+    *)
+      log "Unsupported OS for install.sh: ${uname_s}"
+      exit 1
+      ;;
+  esac
 
-ensure_brew() {
-  if command -v brew >/dev/null 2>&1; then
-    return 0
-  fi
-  log "Homebrew not found. Installing Homebrew..."
-  NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-  if [ -x /opt/homebrew/bin/brew ]; then
-    eval "$(/opt/homebrew/bin/brew shellenv)"
-  elif [ -x /usr/local/bin/brew ]; then
-    eval "$(/usr/local/bin/brew shellenv)"
-  fi
-}
+  case "$uname_m" in
+    x86_64|amd64) arch="amd64" ;;
+    arm64|aarch64) arch="arm64" ;;
+    *)
+      log "Unsupported architecture: ${uname_m}"
+      exit 1
+      ;;
+  esac
 
-ensure_python() {
-  if PYTHON_BIN="$(pick_python)"; then
-    printf '%s' "$PYTHON_BIN"
-    return 0
-  fi
-  ensure_brew
-  log "Python runtime not found. Installing Python with Homebrew..."
-  brew install python
-  if PYTHON_BIN="$(pick_python)"; then
-    printf '%s' "$PYTHON_BIN"
-    return 0
-  fi
-  log "Python installation failed."
-  exit 1
+  printf '%s %s' "$os" "$arch"
 }
 
 ensure_path_registration() {
-  mkdir -p "$BIN_DIR"
+  bin_dir="$1"
   case ":${PATH}:" in
-    *":${BIN_DIR}:"*) return 0 ;;
+    *":${bin_dir}:"*) return 0 ;;
   esac
   for profile in "${HOME}/.zprofile" "${HOME}/.profile" "${HOME}/.zshrc"; do
-    if [ ! -e "$profile" ]; then
-      : > "$profile"
-    fi
-    if ! grep -F 'export PATH="$HOME/.local/bin:$PATH"' "$profile" >/dev/null 2>&1; then
-      printf '\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$profile"
+    [ -e "$profile" ] || : > "$profile"
+    if ! grep -F "export PATH=\"${bin_dir}:\$PATH\"" "$profile" >/dev/null 2>&1; then
+      printf '\nexport PATH="%s:$PATH"\n' "$bin_dir" >> "$profile"
       return 0
     fi
   done
 }
 
-download_file() {
-  src="$1"
-  dst="$2"
-  mkdir -p "$(dirname "$dst")"
-  curl -fsSL "$src" -o "$dst"
+download_asset() {
+  url="$1"
+  out="$2"
+  curl -fsSL "$url" -o "$out"
 }
 
 main() {
-  if [ "$(uname -s)" != "Darwin" ]; then
-    log "claude-proxyctl currently supports macOS only."
+  platform="$(platform_arch)"
+  os="${platform%% *}"
+  arch="${platform##* }"
+
+  if [ "$os" = "windows" ]; then
+    if command -v powershell.exe >/dev/null 2>&1; then
+      exec powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "iwr -UseBasicParsing $(printf %s "$(raw_base)/install.ps1" | sed "s/'/''/g") | iex"
+    fi
+    log "Windows detected. Run install.ps1 with PowerShell."
     exit 1
   fi
 
-  PYTHON_BIN="$(ensure_python)"
-  log "Using Python: ${PYTHON_BIN}"
+  base="$(raw_base)"
+  asset="claude-proxyctl-${os}-${arch}.tar.gz"
+  tmpdir="$(mktemp -d)"
+  trap 'rm -rf "$tmpdir"' EXIT INT TERM
 
-  mkdir -p "$INSTALL_ROOT" "$BIN_DIR" "$CLAUDE_DIR"
+  log "Downloading ${asset} ..."
+  download_asset "${base}/dist/${asset}" "${tmpdir}/${asset}"
 
-  download_file "${RAW_BASE}/bin/claude-proxyctl" "$CLI_PATH"
-  download_file "${RAW_BASE}/lib/claude-proxyctl.py" "$PY_PATH"
+  install_root="${HOME}/.local/share/claude-proxyctl"
+  bin_dir="${HOME}/.local/bin"
+  mkdir -p "$install_root" "$bin_dir"
 
-  chmod +x "$CLI_PATH"
-  ensure_path_registration
+  tar -xzf "${tmpdir}/${asset}" -C "$tmpdir"
+  install -m 755 "${tmpdir}/claude-proxyctl" "${bin_dir}/claude-proxyctl"
+  ensure_path_registration "$bin_dir"
 
-  log "Installed claude-proxyctl to ${CLI_PATH}"
-  "$CLI_PATH" detect
+  log "Installed claude-proxyctl to ${bin_dir}/claude-proxyctl"
+  "${bin_dir}/claude-proxyctl" detect
 
   if [ "$#" -gt 0 ]; then
-    "$CLI_PATH" apply "$@"
+    "${bin_dir}/claude-proxyctl" "$@"
   fi
 }
 

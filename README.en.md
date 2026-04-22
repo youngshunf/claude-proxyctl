@@ -1,21 +1,19 @@
 # claude-proxyctl
 
-`claude-proxyctl` is a macOS installer and CLI that forces both `Claude Code` and `Claude Desktop` through a single managed proxy path.
+`claude-proxyctl` is a macOS / Windows installer and CLI that forces both `Claude Code` and `Claude Desktop` through a single managed proxy path.
 
 ## Features
 
 - Detects the local environment
-- Ensures a Python runtime exists
-- Automatically installs Homebrew and Python if Python is missing
-- Installs a user-level CLI command: `claude-proxyctl`
+- Installs a user-level CLI from prebuilt Go binaries
 - Configures Claude Code to use a local loopback bridge
-- Configures Claude Desktop through LaunchAgents without patching `Claude.app`
+- Configures Claude Desktop through a watcher plus a local bridge without patching `Claude.app`
 - Verifies processes, LaunchAgents, sockets, and effective traffic flow
 - Supports `http://`, `socks5://`, and `socks5h://` upstream proxies
 
 ## One-line install
 
-Install the CLI only:
+Install the CLI from a shell environment:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/youngshunf/claude-proxyctl/main/install.sh | sh
@@ -33,11 +31,24 @@ Install and immediately apply a SOCKS5 proxy:
 curl -fsSL https://raw.githubusercontent.com/youngshunf/claude-proxyctl/main/install.sh | sh -s -- --proxy socks5://user:pass@host:port
 ```
 
+Install from Windows PowerShell:
+
+```powershell
+iwr -UseBasicParsing https://raw.githubusercontent.com/youngshunf/claude-proxyctl/main/install.ps1 | iex
+```
+
+Install from Windows PowerShell and immediately apply a proxy:
+
+```powershell
+iwr -UseBasicParsing https://raw.githubusercontent.com/youngshunf/claude-proxyctl/main/install.ps1 | iex; claude-proxyctl apply --proxy http://user:pass@host:port
+```
+
 ## Installed paths
 
-- CLI: `~/.local/bin/claude-proxyctl`
-- Runtime: `~/.local/share/claude-proxyctl/claude-proxyctl.py`
+- macOS CLI: `~/.local/bin/claude-proxyctl`
+- Windows CLI: `%LOCALAPPDATA%\Programs\claude-proxyctl\claude-proxyctl.exe`
 - Config: `~/.claude/proxy-config.json`
+- Prebuilt binaries in the repository: `dist/`
 
 ## Configuration file
 
@@ -105,7 +116,8 @@ Both wrappers forward to `claude-proxyctl`.
 
 ## Notes
 
-- Current support target is macOS.
-- Claude Desktop is not patched in place; proxying is implemented through a local bridge and LaunchAgent watcher.
+- Current support target is macOS and Windows.
+- Claude Desktop is not patched in place; proxying is implemented through a local bridge and watcher process.
 - System-level Claude Code settings at `/Library/Application Support/ClaudeCode/managed-settings.json` still require elevated write access. User-level settings remain functional without it.
-- If the machine has no Python runtime at all, the installer will attempt to install Homebrew and then Python automatically.
+- On Windows, system-level Claude Code settings are attempted at `%ProgramData%\ClaudeCode\managed-settings.json`; if that is not writable, the user-level settings still apply.
+- The installer no longer depends on Python. It downloads the correct prebuilt Go binary from the repository `dist/` directory.
