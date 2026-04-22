@@ -91,9 +91,11 @@ main() {
 
   tar -xzf "${tmpdir}/${asset}" -C "$tmpdir"
   install -m 755 "${tmpdir}/claude-proxyctl" "${bin_dir}/claude-proxyctl"
+  install -m 755 "${tmpdir}/claude-proxyd" "${bin_dir}/claude-proxyd"
   ensure_path_registration "$bin_dir"
 
   log "Installed claude-proxyctl to ${bin_dir}/claude-proxyctl"
+  log "Installed claude-proxyd to ${bin_dir}/claude-proxyd"
   "${bin_dir}/claude-proxyctl" detect
 
   if [ "$#" -gt 0 ]; then

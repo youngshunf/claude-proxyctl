@@ -41,6 +41,7 @@ $asset = "claude-proxyctl-windows-$arch.zip"
 $tmp = Join-Path $env:TEMP ("claude-proxyctl-" + [guid]::NewGuid().ToString("N"))
 $installDir = Join-Path $env:LOCALAPPDATA "Programs\claude-proxyctl"
 $binaryPath = Join-Path $installDir "claude-proxyctl.exe"
+$daemonPath = Join-Path $installDir "claude-proxyd.exe"
 $zipPath = Join-Path $tmp $asset
 
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
@@ -51,10 +52,12 @@ try {
   New-Item -ItemType Directory -Force -Path $installDir | Out-Null
   Expand-Archive -Path $zipPath -DestinationPath $tmp -Force
   Copy-Item -Force (Join-Path $tmp "claude-proxyctl.exe") $binaryPath
+  Copy-Item -Force (Join-Path $tmp "claude-proxyd.exe") $daemonPath
 
   Ensure-UserPath -Dir $installDir
 
   Write-Host "Installed claude-proxyctl to $binaryPath"
+  Write-Host "Installed claude-proxyd to $daemonPath"
   & $binaryPath detect
 
   if ($args.Count -gt 0) {
